@@ -1,51 +1,69 @@
 import { env } from "../config/env.js";
-import { createCloudinaryStorageAdapter } from "./storage/cloudinary-storage.js";
+import { createImgBbStorageAdapter, isValidImgBbDirectUrl } from "./storage/imgbb-storage.js";
 import { createLocalStorageAdapter } from "./storage/local-storage.js";
 
-const adapter =
-  env.STORAGE_DRIVER === "cloudinary"
-    ? createCloudinaryStorageAdapter(env)
-    : createLocalStorageAdapter(env.UPLOAD_DIR);
+// Private digital product files always stay on the existing local storage
+// adapter so moving product preview images to ImgBB cannot affect them.
+const localAdapter = createLocalStorageAdapter(env.UPLOAD_DIR);
+
+// Product preview images use ImgBB in production and local disk in development/tests.
+const imageAdapter =
+  env.STORAGE_DRIVER === "imgbb"
+    ? createImgBbStorageAdapter({
+        IMGBB_API_KEY: env.IMGBB_API_KEY,
+        IMGBB_BASE_URL: env.IMGBB_BASE_URL,
+        IMGBB_TIMEOUT_MS: env.IMGBB_TIMEOUT_MS,
+      })
+    : localAdapter;
 
 /**
- * Resolves an on-disk path for the local development adapter only. Cloudinary
- * objects have no filesystem path and are never exposed by storage key.
+ * Resolves an on-disk path for local storage. ImgBB objects have no filesystem
+ * path and are never exposed by storage key.
  */
 export function resolveStoredPath(storageKey) {
-  if (typeof adapter.resolveStoredPath !== "function") {
-    throw new Error("Resolved storage paths are only available for local storage.");
-  }
-
-  return adapter.resolveStoredPath(storageKey);
+  return localAdapter.resolveStoredPath(storageKey);
 }
 
 /**
- * Ensures the configured storage backend is ready. Local storage creates its
- * directories and performs a write/delete probe; Cloudinary verifies the
- * configured credentials with an authenticated ping.
+ * Ensures local storage (private files and local development images) is ready
+ * and validates the ImgBB adapter configuration when it is selected.
  */
-export function ensureStorageReady() {
-  return adapter.ensureStorageReady();
+export async function ensureStorageReady() {
+  await localAdapter.ensureStorageReady();
+  if (imageAdapter !== localAdapter) {
+    await imageAdapter.ensureStorageReady();
+  }
 }
 
 /**
  * Non-throwing readiness wrapper that never leaks paths, public IDs, or
  * credentials.
  */
-export function checkStorageHealth() {
-  return adapter.checkStorageHealth();
+export async function checkStorageHealth() {
+  const [local, images] = await Promise.all([
+    localAdapter.checkStorageHealth(),
+    imageAdapter === localAdapter
+      ? Promise.resolve({ ok: true, status: "ready" })
+      : imageAdapter.checkStorageHealth(),
+  ]);
+
+  return {
+    ok: local.ok && images.ok,
+    status: local.ok && images.ok ? "ready" : "unavailable",
+  };
 }
 
 /**
- * Writes bytes to a random storage key. The key is internal metadata and must
- * never be returned by any public API response.
+ * Writes bytes to local storage under a random storage key. Used for private
+ * product files (and legacy local development images/seed data). The key is
+ * internal metadata and must never be returned by any public API response.
  */
 export function saveStoredBuffer(area, extension, buffer, options) {
-  return adapter.saveStoredBuffer(area, extension, buffer, options);
+  return localAdapter.saveStoredBuffer(area, extension, buffer, options);
 }
 
 export function readStoredBuffer(storageKey) {
-  return adapter.readStoredBuffer(storageKey);
+  return localAdapter.readStoredBuffer(storageKey);
 }
 
 export async function deleteStoredBuffer(storageKey) {
@@ -53,5 +71,53 @@ export async function deleteStoredBuffer(storageKey) {
     return;
   }
 
-  await adapter.deleteStoredBuffer(storageKey);
+  await localAdapter.deleteStoredBuffer(storageKey);
+}
+
+/**
+ * Saves a validated product preview image using the configured image adapter.
+ * Returns either a local `{ storageKey }` reference or canonical ImgBB
+ * `{ provider, url, providerId, width, height, mimeType }` metadata.
+ */
+export async function saveProductImage({ extension, buffer, mimeType, originalName }) {
+  if (imageAdapter.driver === "imgbb") {
+    const uploaded = await imageAdapter.saveImage({
+      extension,
+      buffer,
+      mimeType,
+      originalName,
+    });
+
+    return {
+      provider: "imgbb",
+      url: uploaded.url,
+      providerId: uploaded.providerId,
+      width: uploaded.width,
+      height: uploaded.height,
+      mimeType: uploaded.mimeType,
+    };
+  }
+
+  const storageKey = await localAdapter.saveStoredBuffer("images", extension, buffer);
+  return { storageKey };
+}
+
+/**
+ * Removes an image asset owned by a deleted product image document. ImgBB
+ * assets are not deleted at runtime (no remote delete credentials are stored);
+ * migrated/local images keep their local source untouched when an ImgBB URL is
+ * present so rollback remains possible.
+ */
+export async function deleteProductImageAsset(doc) {
+  if (!doc) {
+    return;
+  }
+
+  if (isValidImgBbDirectUrl(doc.url)) {
+    return;
+  }
+
+  if (typeof doc.storageKey === "string") {
+    await localAdapter.deleteStoredBuffer(doc.storageKey);
+  }
 }

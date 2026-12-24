@@ -210,6 +210,10 @@ export async function createTestContext({ env = {} } = {}) {
   process.env.BETTER_AUTH_URL = "http://localhost:3000";
   process.env.PLATFORM_CURRENCY = "USD";
   process.env.UPLOAD_DIR = uploadDir;
+  process.env.STORAGE_DRIVER = "local";
+  delete process.env.IMGBB_API_KEY;
+  delete process.env.IMGBB_BASE_URL;
+  delete process.env.IMGBB_TIMEOUT_MS;
   process.env.SSLCOMMERZ_STORE_ID = "test-store";
   process.env.SSLCOMMERZ_STORE_PASSWORD = "test-store-password";
   process.env.SSLCOMMERZ_IS_LIVE = "false";

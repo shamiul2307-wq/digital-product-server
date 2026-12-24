@@ -224,13 +224,14 @@ const productFileValidator = {
   },
 };
 
-// Product preview images. Bytes are served only through /api/v1/media/images/:id.
+// Product preview images. New ImgBB-backed images store the canonical direct
+// URL and provider metadata; legacy/local images keep storageKey and are served
+// through /api/v1/media/images/:id.
 const productImageValidator = {
   bsonType: "object",
   required: [
     "productId",
     "sellerId",
-    "storageKey",
     "originalName",
     "extension",
     "mimeType",
@@ -243,7 +244,14 @@ const productImageValidator = {
     _id: { bsonType: "objectId" },
     productId: { bsonType: "objectId" },
     sellerId: { bsonType: "objectId" },
+    // Legacy/local storage reference, retained on migrated docs for rollback.
     storageKey: { bsonType: "string" },
+    // ImgBB metadata. Only canonical i.ibb.co direct URLs are accepted.
+    provider: { enum: ["imgbb"] },
+    url: { bsonType: "string", pattern: "^https://i\\.ibb\\.co/[^\\s?#]+$" },
+    providerId: { bsonType: "string" },
+    width: { bsonType: numberTypes, minimum: 1 },
+    height: { bsonType: numberTypes, minimum: 1 },
     originalName: { bsonType: "string" },
     extension: { bsonType: "string" },
     mimeType: { bsonType: "string" },

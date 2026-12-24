@@ -2,8 +2,15 @@ import { env } from "../../config/env.js";
 import { getCollection } from "../../config/database.js";
 import { COLLECTIONS } from "../../db/collections.js";
 import { ApiError, isDuplicateKeyError } from "../../lib/api-error.js";
-import { deleteStoredBuffer, saveStoredBuffer } from "../../lib/file-storage.js";
+import {
+  deleteProductImageAsset,
+  deleteStoredBuffer,
+  saveProductImage,
+  saveStoredBuffer,
+} from "../../lib/file-storage.js";
 import { escapeRegex, toObjectId } from "../../lib/mongo.js";
+import { ImgBbUploadError } from "../../lib/storage/imgbb-storage.js";
+import { resolveProductImageUrl } from "../../lib/storage/product-image-url.js";
 import {
   createFingerprint,
   createSort,
@@ -63,18 +70,15 @@ function sellerSummary(seller, ownerName = null) {
   };
 }
 
-function imageUrl(imageId) {
-  return `/api/v1/media/images/${imageId}`;
-}
-
 /**
- * Public image representation. Only the media route URL and presentation
- * metadata are exposed; storage keys and physical paths never leave the server.
+ * Public image representation. ImgBB-backed images expose their canonical
+ * direct image URL; legacy local images use the visibility-checked media route.
+ * Storage keys and physical paths never leave the server.
  */
 export function toPublicImageDto(doc, coverImageId = null) {
   return {
     id: String(doc._id),
-    url: imageUrl(doc._id),
+    url: resolveProductImageUrl(doc),
     alt: doc.alt ?? "",
     isCover: Boolean(coverImageId && doc._id.equals(coverImageId)),
   };
@@ -922,7 +926,10 @@ export async function deleteProduct(actor, id) {
     imagesCollection().deleteMany({ productId: current._id }),
     filesCollection().deleteMany({ productId: current._id }),
   ]);
-  await Promise.allSettled([...images, ...files].map((doc) => deleteStoredBuffer(doc.storageKey)));
+  await Promise.allSettled([
+    ...images.map((doc) => deleteProductImageAsset(doc)),
+    ...files.map((doc) => deleteStoredBuffer(doc.storageKey)),
+  ]);
 
   return { id: String(current._id), deleted: true };
 }
@@ -931,6 +938,38 @@ export async function deleteProduct(actor, id) {
 // Product images (previews). Image bytes live outside the public web root and
 // are served by /api/v1/media/images/:id with visibility checks.
 // ---------------------------------------------------------------------------
+
+function mapImageStorageError(error) {
+  if (!(error instanceof ImgBbUploadError)) {
+    return error;
+  }
+
+  if (error.code === "IMGBB_TIMEOUT") {
+    return new ApiError(
+      504,
+      "IMAGE_UPLOAD_TIMEOUT",
+      "Image hosting timed out. Please try again.",
+    );
+  }
+
+  if (error.code === "IMGBB_INVALID_IMAGE") {
+    return new ApiError(
+      422,
+      "IMAGE_UPLOAD_REJECTED",
+      "The image could not be validated for upload.",
+    );
+  }
+
+  if (error.code === "IMGBB_NETWORK_ERROR") {
+    return new ApiError(
+      502,
+      "IMAGE_UPLOAD_FAILED",
+      "Image hosting is currently unreachable. Please try again.",
+    );
+  }
+
+  return new ApiError(502, "IMAGE_UPLOAD_FAILED", "Image upload failed. Please try again.");
+}
 
 export async function uploadProductImage(actor, productId, buffer, fileHeader) {
   const product = await loadEditableProduct(actor, productId);
@@ -945,17 +984,35 @@ export async function uploadProductImage(actor, productId, buffer, fileHeader) {
     );
   }
 
-  const storageKey = await saveStoredBuffer("images", meta.extension, buffer, {
-    contentType: meta.mimeType,
-  });
+  let saved;
+  try {
+    saved = await saveProductImage({
+      extension: meta.extension,
+      buffer,
+      mimeType: meta.mimeType,
+      originalName: meta.originalName,
+    });
+  } catch (error) {
+    throw mapImageStorageError(error);
+  }
+
   const now = new Date();
   const doc = {
     productId: product._id,
     sellerId: product.sellerId,
-    storageKey,
+    ...(saved.storageKey ? { storageKey: saved.storageKey } : {}),
+    ...(saved.provider === "imgbb"
+      ? {
+          provider: "imgbb",
+          url: saved.url,
+          providerId: saved.providerId,
+          width: saved.width,
+          height: saved.height,
+        }
+      : {}),
     originalName: meta.originalName,
     extension: meta.extension,
-    mimeType: meta.mimeType,
+    mimeType: saved.mimeType ?? meta.mimeType,
     sizeBytes: meta.sizeBytes,
     alt: "",
     createdAt: now,
@@ -967,7 +1024,7 @@ export async function uploadProductImage(actor, productId, buffer, fileHeader) {
     const result = await imagesCollection().insertOne(doc);
     imageId = result.insertedId;
   } catch (error) {
-    await deleteStoredBuffer(storageKey);
+    await deleteProductImageAsset(doc).catch(() => undefined);
     throw error;
   }
 
@@ -1052,7 +1109,7 @@ export async function deleteProductImage(actor, productId, imageId) {
     );
   }
 
-  await deleteStoredBuffer(image.storageKey);
+  await deleteProductImageAsset(image);
   const updated = await bumpProductRevision(product._id);
   return enrichManagedProduct(updated);
 }

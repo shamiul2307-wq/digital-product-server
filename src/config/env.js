@@ -3,9 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
-  cloudinaryConfigValidationIssues,
-  DEFAULT_CLOUDINARY_ASSET_PREFIX,
-} from "../lib/storage/cloudinary-config.js";
+  IMGBB_DEFAULT_BASE_URL,
+  IMGBB_DEFAULT_TIMEOUT_MS,
+  imgbbConfigValidationIssues,
+} from "../lib/storage/imgbb-config.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,7 +75,7 @@ const vercelEnvSchema = z.enum(["production", "preview", "development"]);
 const storageDriverSchema = z
   .preprocess(
     (value) => (typeof value === "string" ? value.trim() : value),
-    z.enum(["local", "cloudinary"]),
+    z.enum(["local", "imgbb"]),
   )
   .default("local");
 
@@ -149,16 +150,16 @@ const envSchema = z
       .regex(/^[A-Za-z]{3}$/, "must be a 3-letter ISO 4217 currency code")
       .transform((value) => value.toUpperCase())
       .default("USD"),
-    // Storage driver: local disk for development/tests, private Cloudinary in production.
+    // Product image driver: local disk for development/tests, ImgBB in production.
+    // Private digital product files always remain on local UPLOAD_DIR storage.
     STORAGE_DRIVER: storageDriverSchema,
-    // Local development/test storage root. Not used by the Cloudinary adapter.
+    // Local storage root used for private files and local development images.
     UPLOAD_DIR: optionalTextSchema,
-    // Server-only Cloudinary settings. Assets are stored with private delivery type.
-    CLOUDINARY_CLOUD_NAME: optionalTextSchema,
-    CLOUDINARY_API_KEY: optionalTextSchema,
-    CLOUDINARY_API_SECRET: optionalTextSchema,
-    // Optional public-ID path prefix; defaults to "pixelmart".
-    CLOUDINARY_ASSET_PREFIX: optionalTextSchema,
+    // Server-only ImgBB product image hosting. Never expose via NEXT_PUBLIC_*.
+    IMGBB_API_KEY: optionalTextSchema,
+    // Official origin by default; tests may point at a local fake ImgBB server.
+    IMGBB_BASE_URL: optionalTextSchema,
+    IMGBB_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(IMGBB_DEFAULT_TIMEOUT_MS),
   })
   .superRefine((value, context) => {
     const isProduction = value.NODE_ENV === "production";
@@ -197,15 +198,15 @@ const envSchema = z
       addIssue("BETTER_AUTH_URL", "is required when NODE_ENV=production");
     }
 
-    if (isProduction && value.STORAGE_DRIVER !== "cloudinary") {
-      addIssue("STORAGE_DRIVER", "must be cloudinary when NODE_ENV=production");
+    if (isProduction && value.STORAGE_DRIVER !== "imgbb") {
+      addIssue("STORAGE_DRIVER", "must be imgbb when NODE_ENV=production");
     }
 
-    // Cloudinary is required whenever selected, and all provided Cloudinary fields are
-    // format-checked even in development so malformed configuration fails fast without
-    // logging values.
-    for (const issue of cloudinaryConfigValidationIssues(value, {
-      required: value.STORAGE_DRIVER === "cloudinary",
+    // ImgBB credentials are required whenever selected, and all provided ImgBB
+    // fields are format-checked even in development so malformed configuration
+    // fails fast without logging values.
+    for (const issue of imgbbConfigValidationIssues(value, {
+      required: value.STORAGE_DRIVER === "imgbb",
     })) {
       addIssue(issue.field, issue.message);
     }
@@ -261,6 +262,32 @@ const envSchema = z
       addIssue("AI_API_KEY", "is required when NODE_ENV=production unless AI_PROVIDER=heuristic");
     }
 
+    // Production image uploads must target the official ImgBB HTTPS API.
+    const imgbbBaseUrl = value.IMGBB_BASE_URL;
+    if (imgbbBaseUrl) {
+      let parsedImgbbUrl = null;
+      try {
+        parsedImgbbUrl = new URL(imgbbBaseUrl);
+      } catch {
+        parsedImgbbUrl = null;
+      }
+
+      if (parsedImgbbUrl) {
+        if (isProduction && parsedImgbbUrl.protocol !== "https:") {
+          addIssue("IMGBB_BASE_URL", "must use https:// when NODE_ENV=production");
+        }
+        if (
+          isProduction &&
+          (parsedImgbbUrl.origin !== "https://api.imgbb.com" || imgbbBaseUrl !== "https://api.imgbb.com")
+        ) {
+          addIssue(
+            "IMGBB_BASE_URL",
+            "must be https://api.imgbb.com when NODE_ENV=production",
+          );
+        }
+      }
+    }
+
     const hasGoogleId = Boolean(value.GOOGLE_CLIENT_ID);
     const hasGoogleSecret = Boolean(value.GOOGLE_CLIENT_SECRET);
     if (hasGoogleId !== hasGoogleSecret) {
@@ -313,7 +340,7 @@ export function parseEnv(source) {
     BETTER_AUTH_SECRET:
       data.BETTER_AUTH_SECRET ?? (data.NODE_ENV === "production" ? undefined : DEV_AUTH_SECRET),
     AI_BASE_URL: data.AI_BASE_URL ?? "https://api.openai.com/v1",
-    CLOUDINARY_ASSET_PREFIX: data.CLOUDINARY_ASSET_PREFIX ?? DEFAULT_CLOUDINARY_ASSET_PREFIX,
+    IMGBB_BASE_URL: data.IMGBB_BASE_URL ?? IMGBB_DEFAULT_BASE_URL,
     UPLOAD_DIR: path.resolve(data.UPLOAD_DIR ?? DEFAULT_UPLOAD_DIR),
   });
 }

@@ -2,11 +2,12 @@
 # Build from the repository root: docker build -f apps/api/Dockerfile -t pixelmart-api .
 FROM node:24.18.0-bookworm-slim
 
-# Production storage is private Cloudinary; uploads are never baked into the
-# image or stored on a container volume. Inject CLOUDINARY_* credentials at runtime.
+# Product preview images are hosted on ImgBB; inject IMGBB_API_KEY at runtime.
+# Private digital product files remain on local disk under UPLOAD_DIR, so mount
+# persistent storage for that directory in any container deployment.
 ENV NODE_ENV=production \
     PORT=4000 \
-    STORAGE_DRIVER=cloudinary
+    STORAGE_DRIVER=imgbb
 
 WORKDIR /app
 

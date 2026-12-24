@@ -7,11 +7,11 @@ process.env.LOG_LEVEL = "silent";
 
 const { parseEnv } = await import("../src/config/env.js");
 
-const CLOUDINARY_ENV = {
-  STORAGE_DRIVER: "cloudinary",
-  CLOUDINARY_CLOUD_NAME: "pixelmart-prod",
-  CLOUDINARY_API_KEY: "123456789012345",
-  CLOUDINARY_API_SECRET: "test-api-secret-00000000000000000000",
+const IMGBB_API_KEY = "test-imgbb-key-0000000000000000";
+
+const IMGBB_ENV = {
+  STORAGE_DRIVER: "imgbb",
+  IMGBB_API_KEY,
 };
 
 const PRODUCTION_ENV = {
@@ -22,7 +22,7 @@ const PRODUCTION_ENV = {
   BETTER_AUTH_URL: "https://pixelmart.example",
   BETTER_AUTH_SECRET: "production-test-secret-that-is-long-enough-0001",
   MONGODB_URI: "mongodb+srv://user:pass@cluster.example/pixelmart",
-  ...CLOUDINARY_ENV,
+  ...IMGBB_ENV,
   SSLCOMMERZ_STORE_ID: "store-id",
   SSLCOMMERZ_STORE_PASSWORD: "store-password",
   AI_PROVIDER: "heuristic",
@@ -44,45 +44,44 @@ test("development defaults use local storage and stay permissive without product
   assert.equal(parsed.SERVER_URL, "http://localhost:4000");
   assert.equal(parsed.STORAGE_DRIVER, "local");
   assert.ok(parsed.BETTER_AUTH_SECRET);
-  assert.equal(parsed.CLOUDINARY_CLOUD_NAME, undefined);
-  assert.equal(parsed.CLOUDINARY_API_KEY, undefined);
-  assert.equal(parsed.CLOUDINARY_API_SECRET, undefined);
-  assert.equal(parsed.CLOUDINARY_ASSET_PREFIX, "pixelmart");
+  assert.equal(parsed.IMGBB_API_KEY, undefined);
+  assert.equal(parsed.IMGBB_BASE_URL, "https://api.imgbb.com");
+  assert.equal(parsed.IMGBB_TIMEOUT_MS, 15_000);
   assert.equal(parsed.SSLCOMMERZ_IS_LIVE, false);
 });
 
-test("a complete HTTPS production Cloudinary configuration validates without UPLOAD_DIR", () => {
+test("a complete HTTPS production ImgBB configuration validates without UPLOAD_DIR", () => {
   const parsed = parseEnv(PRODUCTION_ENV);
 
   assert.equal(parsed.CLIENT_ORIGIN, "https://pixelmart.example");
   assert.equal(parsed.CLIENT_URL, "https://pixelmart.example");
   assert.equal(parsed.BETTER_AUTH_URL, "https://pixelmart.example");
   assert.equal(parsed.SERVER_URL, "https://api.pixelmart.example");
-  assert.equal(parsed.STORAGE_DRIVER, "cloudinary");
-  assert.equal(parsed.CLOUDINARY_CLOUD_NAME, CLOUDINARY_ENV.CLOUDINARY_CLOUD_NAME);
-  assert.equal(parsed.CLOUDINARY_API_KEY, CLOUDINARY_ENV.CLOUDINARY_API_KEY);
-  assert.equal(parsed.CLOUDINARY_API_SECRET, CLOUDINARY_ENV.CLOUDINARY_API_SECRET);
-  assert.equal(parsed.CLOUDINARY_ASSET_PREFIX, "pixelmart");
+  assert.equal(parsed.STORAGE_DRIVER, "imgbb");
+  assert.equal(parsed.IMGBB_API_KEY, IMGBB_API_KEY);
+  assert.equal(parsed.IMGBB_BASE_URL, "https://api.imgbb.com");
+  assert.equal(parsed.IMGBB_TIMEOUT_MS, 15_000);
+  // Private digital product files remain on local disk even when images use ImgBB.
   assert.ok(path.isAbsolute(parsed.UPLOAD_DIR));
   assert.ok(!parsed.UPLOAD_DIR.includes("var/data"));
 
-  const prefixed = parseEnv({
+  const customized = parseEnv({
     ...PRODUCTION_ENV,
-    CLOUDINARY_ASSET_PREFIX: " pixelmart/prod-1 ",
+    IMGBB_BASE_URL: " https://api.imgbb.com ",
+    IMGBB_TIMEOUT_MS: "20000",
   });
-  assert.equal(prefixed.CLOUDINARY_ASSET_PREFIX, "pixelmart/prod-1");
+  assert.equal(customized.IMGBB_BASE_URL, "https://api.imgbb.com");
+  assert.equal(customized.IMGBB_TIMEOUT_MS, 20_000);
 });
 
-test("production requires every public origin, auth, payment, and Cloudinary variable", () => {
+test("production requires every public origin, auth, payment, and ImgBB variable", () => {
   for (const field of [
     "CLIENT_ORIGIN",
     "CLIENT_URL",
     "SERVER_URL",
     "BETTER_AUTH_URL",
     "STORAGE_DRIVER",
-    "CLOUDINARY_CLOUD_NAME",
-    "CLOUDINARY_API_KEY",
-    "CLOUDINARY_API_SECRET",
+    "IMGBB_API_KEY",
     "MONGODB_URI",
     "BETTER_AUTH_SECRET",
     "SSLCOMMERZ_STORE_ID",
@@ -92,77 +91,80 @@ test("production requires every public origin, auth, payment, and Cloudinary var
   }
 });
 
-test("production fails closed when STORAGE_DRIVER is omitted instead of falling back to local disk", () => {
-  // Reproduces a production runtime configured with Cloudinary credentials and a
-  // writable /tmp upload directory, but without an explicit Cloudinary driver.
+test("production fails closed when STORAGE_DRIVER or IMGBB_API_KEY is omitted", () => {
   const incidentEnv = {
     ...PRODUCTION_ENV,
     VERCEL_ENV: "production",
     UPLOAD_DIR: "/tmp/pixelmart-storage",
   };
   delete incidentEnv.STORAGE_DRIVER;
+  delete incidentEnv.IMGBB_API_KEY;
 
   assert.throws(
     () => parseEnv(incidentEnv),
     (error) => {
-      assert.match(error.message, /STORAGE_DRIVER: must be cloudinary when NODE_ENV=production/);
-      assert.ok(!error.message.includes(CLOUDINARY_ENV.CLOUDINARY_API_KEY));
-      assert.ok(!error.message.includes(CLOUDINARY_ENV.CLOUDINARY_API_SECRET));
+      assert.match(error.message, /STORAGE_DRIVER: must be imgbb when NODE_ENV=production/);
+      assert.ok(!error.message.includes(IMGBB_API_KEY));
+      return true;
+    },
+  );
+
+  assert.throws(
+    () => parseEnv({ ...PRODUCTION_ENV, IMGBB_API_KEY: undefined }),
+    (error) => {
+      assert.match(error.message, /IMGBB_API_KEY:/);
+      assert.ok(!error.message.includes(IMGBB_API_KEY));
       return true;
     },
   );
 
   const configured = parseEnv({
     ...incidentEnv,
-    STORAGE_DRIVER: "cloudinary",
+    STORAGE_DRIVER: "imgbb",
+    IMGBB_API_KEY,
   });
-  assert.equal(configured.STORAGE_DRIVER, "cloudinary");
-  assert.equal(configured.CLOUDINARY_ASSET_PREFIX, "pixelmart");
+  assert.equal(configured.STORAGE_DRIVER, "imgbb");
+  assert.equal(configured.IMGBB_BASE_URL, "https://api.imgbb.com");
 });
 
-test("production rejects local or legacy storage drivers and validates Cloudinary formats without echoing values", () => {
+test("production rejects non-ImgBB storage drivers and validates ImgBB formats without echoing values", () => {
   expectConfigError({ STORAGE_DRIVER: "local" }, "STORAGE_DRIVER");
   expectConfigError({ STORAGE_DRIVER: undefined }, "STORAGE_DRIVER");
+  expectConfigError({ STORAGE_DRIVER: "cloudinary" }, "STORAGE_DRIVER");
   expectConfigError({ STORAGE_DRIVER: "r2" }, "STORAGE_DRIVER");
   expectConfigError({ STORAGE_DRIVER: "s3" }, "STORAGE_DRIVER");
 
-  expectConfigError({ CLOUDINARY_CLOUD_NAME: "bad cloud name" }, "CLOUDINARY_CLOUD_NAME");
-  expectConfigError({ CLOUDINARY_CLOUD_NAME: "bad!" }, "CLOUDINARY_CLOUD_NAME");
-  expectConfigError({ CLOUDINARY_API_KEY: "short" }, "CLOUDINARY_API_KEY");
-  expectConfigError({ CLOUDINARY_API_KEY: "bad key!" }, "CLOUDINARY_API_KEY");
-  expectConfigError({ CLOUDINARY_API_SECRET: "too-short" }, "CLOUDINARY_API_SECRET");
+  expectConfigError({ IMGBB_API_KEY: "short" }, "IMGBB_API_KEY");
+  expectConfigError({ IMGBB_API_KEY: "bad key!" }, "IMGBB_API_KEY");
+  expectConfigError({ IMGBB_API_KEY: "a".repeat(129) }, "IMGBB_API_KEY");
 
-  for (const prefix of [
-    "PascalCase",
-    "a//b",
-    "/leading",
-    "trailing/",
-    "has.dot",
-    "has space",
-    "a".repeat(129),
+  for (const baseUrl of [
+    "http://api.imgbb.com",
+    "https://api.imgbb.com/",
+    "https://api.imgbb.com/v2",
+    "https://evil.example",
+    "https://user:pass@api.imgbb.com",
+    "https://api.imgbb.com?x=1",
+    "not-a-url",
   ]) {
-    expectConfigError({ CLOUDINARY_ASSET_PREFIX: prefix }, "CLOUDINARY_ASSET_PREFIX");
+    expectConfigError({ IMGBB_BASE_URL: baseUrl }, "IMGBB_BASE_URL");
   }
+
+  expectConfigError({ IMGBB_TIMEOUT_MS: "500" }, "IMGBB_TIMEOUT_MS");
+  expectConfigError({ IMGBB_TIMEOUT_MS: "60001" }, "IMGBB_TIMEOUT_MS");
 
   assert.throws(
     () =>
       parseEnv({
         ...PRODUCTION_ENV,
-        CLOUDINARY_CLOUD_NAME: "bad cloud name",
-        CLOUDINARY_API_KEY: "bad key!",
-        CLOUDINARY_API_SECRET: "short-secret",
-        CLOUDINARY_ASSET_PREFIX: "Bad/Prefix",
+        IMGBB_API_KEY: "bad key!",
+        IMGBB_BASE_URL: "http://evil.example",
       }),
     (error) => {
-      for (const field of [
-        "CLOUDINARY_CLOUD_NAME",
-        "CLOUDINARY_API_KEY",
-        "CLOUDINARY_API_SECRET",
-        "CLOUDINARY_ASSET_PREFIX",
-      ]) {
+      for (const field of ["IMGBB_API_KEY", "IMGBB_BASE_URL"]) {
         assert.match(error.message, new RegExp(`${field}:`));
       }
-      for (const rawValue of ["bad cloud name", "bad key!", "short-secret", "Bad/Prefix"]) {
+      for (const rawValue of ["bad key!", "http://evil.example"]) {
         assert.ok(!error.message.includes(rawValue));
       }
       return true;
@@ -170,48 +172,54 @@ test("production rejects local or legacy storage drivers and validates Cloudinar
   );
 });
 
-test("development Cloudinary mode requires all credentials and validates supplied fields even in local mode", () => {
-  for (const field of ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"]) {
-    assert.throws(
-      () => parseEnv({ NODE_ENV: "development", ...CLOUDINARY_ENV, [field]: "" }),
-      (error) => error.message.includes(`${field}:`),
-    );
-  }
+test("development ImgBB mode requires a key and validates supplied ImgBB fields even in local mode", () => {
+  assert.throws(
+    () => parseEnv({ NODE_ENV: "development", STORAGE_DRIVER: "imgbb" }),
+    /IMGBB_API_KEY:/,
+  );
+  assert.throws(
+    () => parseEnv({ NODE_ENV: "development", ...IMGBB_ENV, IMGBB_API_KEY: "" }),
+    /IMGBB_API_KEY:/,
+  );
 
-  const parsed = parseEnv({ NODE_ENV: "development", ...CLOUDINARY_ENV });
-  assert.equal(parsed.STORAGE_DRIVER, "cloudinary");
-  assert.equal(parsed.CLOUDINARY_CLOUD_NAME, CLOUDINARY_ENV.CLOUDINARY_CLOUD_NAME);
-  assert.equal(parsed.CLOUDINARY_API_KEY, CLOUDINARY_ENV.CLOUDINARY_API_KEY);
-  assert.equal(parsed.CLOUDINARY_API_SECRET, CLOUDINARY_ENV.CLOUDINARY_API_SECRET);
-  assert.equal(parsed.CLOUDINARY_ASSET_PREFIX, "pixelmart");
+  const parsed = parseEnv({ NODE_ENV: "development", ...IMGBB_ENV });
+  assert.equal(parsed.STORAGE_DRIVER, "imgbb");
+  assert.equal(parsed.IMGBB_API_KEY, IMGBB_API_KEY);
+  assert.equal(parsed.IMGBB_BASE_URL, "https://api.imgbb.com");
 
-  const prefixed = parseEnv({
+  // Tests and local development may target a local fake ImgBB server.
+  const localFake = parseEnv({
     NODE_ENV: "development",
-    ...CLOUDINARY_ENV,
-    CLOUDINARY_ASSET_PREFIX: "dev/pixelmart",
+    ...IMGBB_ENV,
+    IMGBB_BASE_URL: "http://127.0.0.1:5999",
   });
-  assert.equal(prefixed.CLOUDINARY_ASSET_PREFIX, "dev/pixelmart");
+  assert.equal(localFake.IMGBB_BASE_URL, "http://127.0.0.1:5999");
 
   assert.throws(
-    () => parseEnv({ NODE_ENV: "development", CLOUDINARY_CLOUD_NAME: "bad cloud name" }),
-    /CLOUDINARY_CLOUD_NAME:/,
+    () => parseEnv({ NODE_ENV: "development", IMGBB_API_KEY: "short" }),
+    /IMGBB_API_KEY:/,
   );
   assert.throws(
-    () => parseEnv({ NODE_ENV: "development", CLOUDINARY_ASSET_PREFIX: "Bad/Prefix" }),
-    /CLOUDINARY_ASSET_PREFIX:/,
-  );
-  assert.throws(
-    () => parseEnv({ NODE_ENV: "development", CLOUDINARY_API_SECRET: "short" }),
-    /CLOUDINARY_API_SECRET:/,
+    () => parseEnv({ NODE_ENV: "development", IMGBB_BASE_URL: "ftp://api.imgbb.com" }),
+    /IMGBB_BASE_URL:/,
   );
 
-  const localWithCredentials = parseEnv({
+  const localWithKey = parseEnv({
     NODE_ENV: "development",
-    ...CLOUDINARY_ENV,
+    ...IMGBB_ENV,
     STORAGE_DRIVER: "local",
   });
-  assert.equal(localWithCredentials.STORAGE_DRIVER, "local");
-  assert.equal(localWithCredentials.CLOUDINARY_CLOUD_NAME, CLOUDINARY_ENV.CLOUDINARY_CLOUD_NAME);
+  assert.equal(localWithKey.STORAGE_DRIVER, "local");
+  assert.equal(localWithKey.IMGBB_API_KEY, IMGBB_API_KEY);
+});
+
+test("IMGBB_API_KEY is trimmed and surrounding whitespace is not treated as part of the key", () => {
+  const parsed = parseEnv({
+    NODE_ENV: "development",
+    ...IMGBB_ENV,
+    IMGBB_API_KEY: `  ${IMGBB_API_KEY}  `,
+  });
+  assert.equal(parsed.IMGBB_API_KEY, IMGBB_API_KEY);
 });
 
 test("production rejects insecure http public origins", () => {

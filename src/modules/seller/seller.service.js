@@ -17,6 +17,7 @@ import {
 } from "../../lib/pagination.js";
 import { toIso } from "../../lib/serialize.js";
 import { uniqueSlug } from "../../lib/slug.js";
+import { resolveProductImageUrl } from "../../lib/storage/product-image-url.js";
 
 const applicationsCollection = () => getCollection(COLLECTIONS.sellerApplications);
 const usersCollection = () => getCollection(COLLECTIONS.users);
@@ -563,7 +564,7 @@ function toProductSummary(doc, coverImage) {
     ratingAvg: doc.ratingAvg ?? 0,
     ratingCount: doc.ratingCount ?? 0,
     moderationReason: doc.moderationReason ?? null,
-    coverImageUrl: coverImage ? `/api/v1/media/images/${coverImage._id}` : null,
+    coverImageUrl: resolveProductImageUrl(coverImage),
     updatedAt: toIso(doc.updatedAt),
   };
 }
@@ -573,7 +574,7 @@ async function productSummaries(docs) {
   const covers =
     coverIds.length > 0
       ? await imagesCollection()
-          .find({ _id: { $in: coverIds } }, { projection: { _id: 1 } })
+          .find({ _id: { $in: coverIds } }, { projection: { _id: 1, url: 1 } })
           .toArray()
       : [];
   const coverMap = new Map(covers.map((image) => [String(image._id), image]));

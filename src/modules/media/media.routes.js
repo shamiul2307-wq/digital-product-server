@@ -56,11 +56,14 @@ mediaRouter.get("/images/:id", validate({ params: idParamsSchema }), async (req,
     }
 
     let bytes;
-    try {
-      bytes = await readStoredBuffer(image.storageKey);
-    } catch {
-      throw notFound();
-    }
+
+try {
+  bytes = await readStoredBuffer(image.storageKey);
+} catch (error) {
+  console.error("IMAGE STORAGE ERROR:", error.message);
+  throw notFound();
+} 
+    
 
     res.setHeader("Content-Type", image.mimeType);
     res.setHeader("Content-Length", String(bytes.length));

@@ -25,7 +25,7 @@ function notFound() {
  */
 mediaRouter.get("/images/:id", validate({ params: idParamsSchema }), async (req, res, next) => {
   try {
-    const imageId = toObjectId(req.validated.params.id);
+   console.log("MEDIA ROUTE DEBUG TEST RUNNING");
    const image = await imagesCollection().findOne({ _id: imageId });
 
 if (!image) {

@@ -1,0 +1,10 @@
+# Local-only files that must never be uploaded into a Vercel deployment.
+# Vercel injects the project's Production/Preview environment variables at build and runtime.
+.env
+.env.*
+!.env.example
+.vercel
+.storage
+test
+*.log
+coverage

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getCollection } from "../../config/database.js";
 import { COLLECTIONS } from "../../db/collections.js";
 import { ApiError } from "../../lib/api-error.js";
-import { readStoredBuffer } from "../../lib/file-storage.js";
+import { readProductImageBuffer } from "../../lib/file-storage.js";
 import { toObjectId } from "../../lib/mongo.js";
 import { isValidImgBbDirectUrl } from "../../lib/storage/imgbb-storage.js";
 import { resolveOptionalRequestUser } from "../../middleware/auth.js";
@@ -13,6 +13,14 @@ const imagesCollection = () => getCollection(COLLECTIONS.productImages);
 const productsCollection = () => getCollection(COLLECTIONS.products);
 
 const mediaRouter = Router();
+
+// Product preview images are embedded by the separate web origin. Helmet's
+// default `same-origin` CORP would block those <img> requests; visibility is
+// enforced below before any bytes or ImgBB redirect are returned.
+mediaRouter.use((_req, res, next) => {
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  next();
+});
 
 function notFound() {
   return new ApiError(404, "IMAGE_NOT_FOUND", "Image not found.");
@@ -69,7 +77,7 @@ mediaRouter.get("/images/:id", validate({ params: idParamsSchema }), async (req,
 
     let bytes;
     try {
-      bytes = await readStoredBuffer(image.storageKey);
+      bytes = await readProductImageBuffer(image.storageKey);
     } catch {
       throw notFound();
     }

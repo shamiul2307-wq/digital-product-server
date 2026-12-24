@@ -1,6 +1,12 @@
 import { env } from "../config/env.js";
+import { readBundledLegacyImage } from "./storage/bundled-legacy-images.js";
 import { createImgBbStorageAdapter, isValidImgBbDirectUrl } from "./storage/imgbb-storage.js";
 import { createLocalStorageAdapter } from "./storage/local-storage.js";
+import {
+  assertStorageKey,
+  StorageObjectNotFoundError,
+  storageAreaForKey,
+} from "./storage/storage-utils.js";
 
 // Private digital product files always stay on the existing local storage
 // adapter so moving product preview images to ImgBB cannot affect them.
@@ -64,6 +70,38 @@ export function saveStoredBuffer(area, extension, buffer, options) {
 
 export function readStoredBuffer(storageKey) {
   return localAdapter.readStoredBuffer(storageKey);
+}
+
+/**
+ * Reads a product preview image for the visibility-checked media route.
+ *
+ * Mutable uploads in UPLOAD_DIR always win. When a serverless deployment does
+ * not contain the legacy `.storage/images` directory, the exact immutable
+ * preview bytes shipped under `assets/legacy-preview-images` are used instead.
+ * Keys under `files/` (private delivery files) are rejected before any fallback
+ * lookup, so private storage behavior is unchanged.
+ */
+export async function readProductImageBuffer(storageKey) {
+  let key;
+  try {
+    key = assertStorageKey(storageKey);
+  } catch {
+    throw new StorageObjectNotFoundError();
+  }
+
+  if (storageAreaForKey(key) !== "images") {
+    throw new StorageObjectNotFoundError();
+  }
+
+  try {
+    return await localAdapter.readStoredBuffer(key);
+  } catch (error) {
+    if (error?.code !== "STORAGE_OBJECT_NOT_FOUND") {
+      throw error;
+    }
+  }
+
+  return readBundledLegacyImage(key);
 }
 
 export async function deleteStoredBuffer(storageKey) {

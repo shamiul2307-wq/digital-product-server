@@ -26,18 +26,25 @@ function notFound() {
 mediaRouter.get("/images/:id", validate({ params: idParamsSchema }), async (req, res, next) => {
   try {
     const imageId = toObjectId(req.validated.params.id);
-    const image = await imagesCollection().findOne({ _id: imageId });
-    if (!image) {
-      throw notFound();
-    }
+   const image = await imagesCollection().findOne({ _id: imageId });
+
+if (!image) {
+  console.error("DEBUG: IMAGE DOCUMENT NOT FOUND");
+  throw notFound();
+}
+
+console.log("DEBUG: IMAGE DOCUMENT FOUND", image.storageKey);
 
     const product = await productsCollection().findOne(
       { _id: image.productId },
       { projection: { sellerId: 1, status: 1 } },
     );
     if (!product) {
-      throw notFound();
-    }
+  console.error("DEBUG: PRODUCT DOCUMENT NOT FOUND");
+  throw notFound();
+}
+
+console.log("DEBUG: PRODUCT DOCUMENT FOUND");
 
     let cacheControl = "public, max-age=60";
 
